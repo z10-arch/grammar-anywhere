@@ -82,8 +82,8 @@ file. Priority is: `CEREBRAS_API_KEY` env var → runtime `cerebras.key`
 file → embedded key. An exe with an embedded key contains the key in
 plain sight (anyone can extract it from the binary) — keep that exe
 private, never upload or share it. For a public, key-free build (e.g. a
-GitHub release asset), build with an empty override first:
-`$env:GRAMMAR_EMBED_KEY=""; cargo build --release`.
+GitHub release asset), build with a "none" override first:
+`$env:GRAMMAR_EMBED_KEY="none"; cargo build --release`.
 
 ## Custom prompt (your own instruction)
 

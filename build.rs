@@ -7,9 +7,10 @@
 //! gitignored, and this script only emits it into `OUT_DIR` (under
 //! `target/`, also gitignored).
 //!
-//! For a public/key-free build, set `GRAMMAR_EMBED_KEY=` (empty) before
+//! For a public/key-free build, set `GRAMMAR_EMBED_KEY=none` before
 //! building: `cargo build --release` then embeds nothing, even if a
-//! `cerebras.key` file is present.
+//! `cerebras.key` file is present. (A sentinel is needed because an
+//! empty PowerShell `$env:VAR=""` assignment deletes the variable.)
 
 use std::path::Path;
 
@@ -35,8 +36,16 @@ fn main() {
     println!("cargo:rerun-if-changed=cerebras.key");
     println!("cargo:rerun-if-env-changed=GRAMMAR_EMBED_KEY");
     let key = match std::env::var("GRAMMAR_EMBED_KEY") {
-        // Set (even to empty) => explicit choice, bypasses the key file.
-        Ok(v) => v.trim().to_string(),
+        // Set explicitly => bypasses the key file. "none"/"off"/"keyless"
+        // (or empty, where the OS allows setting it) means: embed nothing.
+        Ok(v) => {
+            let t = v.trim().to_lowercase();
+            if t.is_empty() || t == "none" || t == "off" || t == "keyless" {
+                String::new()
+            } else {
+                v.trim().to_string()
+            }
+        }
         Err(_) => read_key_file(),
     };
     let content = if key.is_empty() {
