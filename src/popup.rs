@@ -833,7 +833,7 @@ unsafe fn tray_add_inner() {
     }
 }
 
-unsafe fn show_tray_menu(msg_hwnd: HWND) {
+unsafe fn show_tray_menu(owner_hwnd: HWND) {
     // Remember the app the user was in, so "Fix Selected Text" can refocus it.
     with_shared(|s| s.tray_last_target = GetForegroundWindow() as usize);
     let menu = CreatePopupMenu();
@@ -846,7 +846,11 @@ unsafe fn show_tray_menu(msg_hwnd: HWND) {
     AppendMenuW(menu, MF_STRING, MENU_ID_CONSOLE as usize, wide_ptr("Show Console"));
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(menu, MF_STRING, MENU_ID_STOP as usize, wide_ptr("Stop"));
-    SetForegroundWindow(msg_hwnd);
+    // The menu owner must be the foreground window or the menu dismisses
+    // instantly on a real right-click. Plain SetForegroundWindow is often
+    // denied here (we only received a posted callback, not an input
+    // event), so use the AttachThreadInput trick via activate_window().
+    activate_window(owner_hwnd);
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
     let cmd = TrackPopupMenu(
@@ -855,10 +859,13 @@ unsafe fn show_tray_menu(msg_hwnd: HWND) {
         pt.x,
         pt.y,
         0,
-        msg_hwnd,
+        owner_hwnd,
         std::ptr::null(),
     );
     DestroyMenu(menu);
+    // Standard trick: posting WM_NULL lets the system restore the
+    // previously-foreground window after our hidden owner was activated.
+    let _ = PostMessageW(owner_hwnd, WM_NULL, 0, 0);
     let event = match cmd {
         x if x == MENU_ID_FIX => Some(AppEvent::TrayFix),
         x if x == MENU_ID_CONSOLE => Some(AppEvent::TrayShowConsole),

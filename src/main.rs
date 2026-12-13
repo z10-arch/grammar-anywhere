@@ -9,8 +9,10 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use typer::SUPPRESS;
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::core::PCWSTR;
+use windows_sys::Win32::Foundation::{GetLastError, HWND};
 use windows_sys::Win32::System::Console::GetConsoleWindow;
+use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE,
 };
@@ -276,6 +278,18 @@ fn run_daemon() {
     // Auto-hide the console immediately: tray-only from the start.
     // (Banner/logs still go into the console buffer for "Show Console".)
     hide_own_console_if_detached();
+
+    // Single instance: a second launch (e.g. double-clicking again)
+    // exits quietly instead of adding a duplicate tray icon.
+    let _instance_mutex = unsafe {
+        let name: Vec<u16> = "Local\\GrammarAnywhereTrayApp\0".encode_utf16().collect();
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr() as PCWSTR);
+        if !handle.is_null() && GetLastError() == 183 {
+            // ERROR_ALREADY_EXISTS
+            std::process::exit(0);
+        }
+        handle
+    };
     println!("============================================================");
     println!("  Grammar Anywhere — AI grammar correction (AI only)");
     println!("  Select text anywhere, press Ctrl+Shift+F, then pick");
