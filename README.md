@@ -10,10 +10,16 @@ shown in the console.
 ## Run it
 
 Double-click **`GrammarAnywhere.exe`** in the `Default Project` folder
-(or `Run GrammarAnywhere.bat`). The console auto-hides immediately and
-the app lives only in the **system tray**, showing a one-time balloon:
-*"Grammar Anywhere is running in the system tray"*. (The CLI modes
-`--fix-ai` and `--popup-test` still print to the terminal normally.)
+(or `Run GrammarAnywhere.bat`). The binary is a GUI-subsystem tray app,
+so **no console window is ever created on launch** — it goes straight
+to the **system tray** with a one-time balloon: *"Grammar Anywhere is
+running in the system tray"*. Logs are kept in `grammar.log` next to
+the exe; tray **Show Console** opens a separate log-viewer window
+(a child process tailing `grammar.log`), and closing that window does
+**not** quit the app — it only exits via tray **Stop** (or `Ctrl+Alt+Q`).
+When run
+from a terminal, the CLI modes (`--fix-ai`, `--popup-test`) still work
+through the inherited terminal handles.
 
 ## System tray
 
