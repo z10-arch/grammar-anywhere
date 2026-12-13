@@ -10,8 +10,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use typer::SUPPRESS;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_CHAR};
-use windows_sys::Win32::System::Console::{GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE};
+use windows_sys::Win32::System::Console::GetConsoleWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE,
 };
@@ -71,14 +70,10 @@ fn foreground_window() -> usize {
 
 /// Tray app: hide our console window on startup so only the tray icon
 /// shows (use "Show Console" in the tray menu to bring logs back).
-/// Skipped when stdout is redirected to a file/pipe — then there is no
-/// console of ours to hide (logs go to the file instead).
+/// Unconditional in daemon mode: this app's UI is the tray icon + menu,
+/// and a visible console on launch is exactly the reported bug.
 fn hide_own_console_if_detached() {
     unsafe {
-        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
-        if stdout.is_null() || GetFileType(stdout) != FILE_TYPE_CHAR {
-            return;
-        }
         let console = GetConsoleWindow();
         if !console.is_null() {
             ShowWindow(console, SW_HIDE);

@@ -51,6 +51,7 @@ struct Shared {
     font: usize,
     bold_font: usize,
     tray_added: bool,
+    tray_hwnd: usize, // hidden top-level window receiving tray click callbacks
     tray_last_target: usize, // foreground window when the tray menu was opened
 }
 
@@ -74,6 +75,7 @@ fn shared() -> &'static Mutex<Shared> {
             font: 0,
             bold_font: 0,
             tray_added: false,
+            tray_hwnd: 0,
             tray_last_target: 0,
         })
     })
@@ -744,6 +746,21 @@ unsafe extern "system" fn popup_wndproc(
     }
 }
 
+unsafe extern "system" fn tray_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_TRAY_CALLBACK => {
+            tray_callback(hwnd, lparam);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
 unsafe extern "system" fn msg_wndproc(
     hwnd: HWND,
     msg: u32,
@@ -760,7 +777,7 @@ unsafe extern "system" fn msg_wndproc(
             0
         }
         WM_APP_TRAY_ADD => {
-            tray_add_inner(hwnd);
+            tray_add_inner();
             0
         }
         WM_TRAY_CALLBACK => {
@@ -784,8 +801,15 @@ fn set_wchar_array(dst: &mut [u16], s: &str) {
     }
 }
 
-unsafe fn tray_add_inner(hwnd: HWND) {
+unsafe fn tray_add_inner() {
     if with_shared(|s| s.tray_added) {
+        return;
+    }
+    // The icon's callback window must be a normal (hidden) top-level
+    // window: Explorer cannot deliver click messages to a message-only
+    // window owned by another process, which made right-clicks vanish.
+    let hwnd = with_shared(|s| s.tray_hwnd) as HWND;
+    if hwnd.is_null() {
         return;
     }
     let mut data: NOTIFYICONDATAW = std::mem::zeroed();
@@ -890,6 +914,9 @@ pub fn spawn(result_tx: mpsc::Sender<AppEvent>) -> bool {
             return;
         }
         let instance = GetModuleHandleW(std::ptr::null());
+        // Tray callback window: hidden top-level window (not message-only,
+        // so Explorer can deliver tray click messages to it).
+        let tray_class_ok = register_class("GrammarAnywhereTray", Some(tray_wndproc));
         let msg_hwnd = CreateWindowExW(
             0,
             wide_ptr("GrammarAnywhereMsg"),
@@ -913,6 +940,23 @@ pub fn spawn(result_tx: mpsc::Sender<AppEvent>) -> bool {
             s.font = create_font(-15, false);
             s.bold_font = create_font(-15, true);
         });
+        if tray_class_ok {
+            let tray_hwnd = CreateWindowExW(
+                0,
+                wide_ptr("GrammarAnywhereTray"),
+                wide_ptr("GrammarAnywhereTray"),
+                WS_POPUP, // hidden: no WS_VISIBLE
+                0,
+                0,
+                0,
+                0,
+                0 as HWND,
+                0 as HMENU,
+                instance,
+                std::ptr::null(),
+            );
+            with_shared(|s| s.tray_hwnd = tray_hwnd as usize);
+        }
         let _ = ready_tx.send(true);
 
         let mut msg = MSG::default();
@@ -959,7 +1003,7 @@ pub fn tray_add() -> bool {
 pub fn tray_remove() {
     let hwnd = with_shared(|s| {
         if s.tray_added {
-            s.msg_hwnd
+            s.tray_hwnd
         } else {
             0
         }
