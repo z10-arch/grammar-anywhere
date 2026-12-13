@@ -334,7 +334,7 @@ unsafe fn choose_position(target: usize, w: i32, h: i32) -> (i32, i32) {
     (x, y)
 }
 
-unsafe fn activate_window(hwnd: HWND) {
+unsafe fn activate_window(hwnd: HWND) -> bool {
     let fg = GetForegroundWindow();
     let fg_tid = GetWindowThreadProcessId(fg, std::ptr::null_mut());
     let cur_tid = GetCurrentThreadId();
@@ -342,11 +342,12 @@ unsafe fn activate_window(hwnd: HWND) {
     if fg_tid != 0 && fg_tid != cur_tid {
         attached = AttachThreadInput(cur_tid, fg_tid, 1) != 0;
     }
-    SetForegroundWindow(hwnd);
+    let ok = SetForegroundWindow(hwnd) != 0;
     SetFocus(hwnd);
     if attached {
         AttachThreadInput(cur_tid, fg_tid, 0);
     }
+    ok
 }
 
 // ---------------------------------------------------------------------------
@@ -754,7 +755,7 @@ unsafe extern "system" fn tray_wndproc(
 ) -> LRESULT {
     match msg {
         WM_TRAY_CALLBACK => {
-            tray_callback(hwnd, lparam);
+            tray_callback(hwnd, wparam, lparam);
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -781,7 +782,7 @@ unsafe extern "system" fn msg_wndproc(
             0
         }
         WM_TRAY_CALLBACK => {
-            tray_callback(hwnd, lparam);
+            tray_callback(hwnd, wparam, lparam);
             0
         }
         WM_DESTROY => {
@@ -795,6 +796,23 @@ unsafe extern "system" fn msg_wndproc(
 // ---------------------------------------------------------------------------
 // System tray icon + menu (runs on the GUI thread, like the popup window)
 // ---------------------------------------------------------------------------
+/// Append a line to tray-debug.log next to the exe (diagnostics for
+/// tray icon registration / callback delivery / menu display).
+fn tray_log(msg: &str) {
+    use std::io::Write as _;
+    let path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("tray-debug.log")))
+        .unwrap_or_else(|| std::env::temp_dir().join("grammar-anywhere-tray.log"));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(f, "[{}] {}", secs, msg);
+    }
+}
+
 fn set_wchar_array(dst: &mut [u16], s: &str) {
     for (i, ch) in s.encode_utf16().take(dst.len().saturating_sub(1)).enumerate() {
         dst[i] = ch;
@@ -826,9 +844,16 @@ unsafe fn tray_add_inner() {
     );
     set_wchar_array(&mut data.szInfoTitle, "Grammar Anywhere");
     data.dwInfoFlags = NIIF_INFO;
-    if Shell_NotifyIconW(NIM_ADD, &data) != 0 {
+    let add_ok = Shell_NotifyIconW(NIM_ADD, &data);
+    let add_err = GetLastError();
+    tray_log(&format!(
+        "tray_add_inner: NIM_ADD={} err={} hwnd={:p} icon={:p}",
+        add_ok, add_err, hwnd, data.hIcon
+    ));
+    if add_ok != 0 {
         data.Anonymous.uVersion = 4; // NOTIFYICON_VERSION_4: callback lParam = mouse msg
-        Shell_NotifyIconW(NIM_SETVERSION, &data);
+        let ver_ok = Shell_NotifyIconW(NIM_SETVERSION, &data);
+        tray_log(&format!("tray_add_inner: NIM_SETVERSION={} err={}", ver_ok, GetLastError()));
         with_shared(|s| s.tray_added = true);
     }
 }
@@ -850,18 +875,21 @@ unsafe fn show_tray_menu(owner_hwnd: HWND) {
     // instantly on a real right-click. Plain SetForegroundWindow is often
     // denied here (we only received a posted callback, not an input
     // event), so use the AttachThreadInput trick via activate_window().
-    activate_window(owner_hwnd);
+    let activated = activate_window(owner_hwnd);
+    tray_log(&format!("show_tray_menu: activate_fg={}", activated));
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
     let cmd = TrackPopupMenu(
         menu,
-        TPM_RIGHTBUTTON | TPM_RETURNCMD,
+        TPM_LEFTBUTTON | TPM_RETURNCMD,
         pt.x,
         pt.y,
         0,
         owner_hwnd,
         std::ptr::null(),
     );
+    let menu_err = GetLastError();
+    tray_log(&format!("show_tray_menu: TrackPopupMenu cmd={} err={}", cmd, menu_err));
     DestroyMenu(menu);
     // Standard trick: posting WM_NULL lets the system restore the
     // previously-foreground window after our hidden owner was activated.
@@ -879,14 +907,25 @@ unsafe fn show_tray_menu(owner_hwnd: HWND) {
     }
 }
 
-unsafe fn tray_callback(hwnd: HWND, lparam: LPARAM) {
-    match lparam as u32 {
+unsafe fn tray_callback(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    tray_log(&format!(
+        "tray_callback: wparam={} lparam=0x{:04X} (RBUTTONUP=0x0205 CONTEXTMENU=0x007B LBUTTONUP=0x0202)",
+        wparam, lparam as u32
+    ));
+    // NOTIFYICON_VERSION_4 packs the icon id into lParam's high word
+    // (wParam carries the cursor coordinates), so compare only the low
+    // word: a real right-click arrives as 0x00010205, WM_CONTEXTMENU
+    // as 0x0001007B, left-click up as 0x00010202.
+    match (lparam as u32) & 0xFFFF {
         WM_LBUTTONUP => {
             if let Some(tx) = with_shared(|s| s.result_tx.clone()) {
                 let _ = tx.send(AppEvent::TrayShowConsole);
             }
         }
-        WM_RBUTTONUP | WM_CONTEXTMENU => show_tray_menu(hwnd),
+        // Explorer sends WM_RBUTTONDOWN, WM_RBUTTONUP and finally
+        // WM_CONTEXTMENU for one right-click. Opening the menu on
+        // WM_CONTEXTMENU only avoids showing it twice.
+        WM_CONTEXTMENU => show_tray_menu(hwnd),
         _ => {}
     }
 }
