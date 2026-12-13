@@ -75,6 +75,16 @@ is missing or the request fails, the app reports the error and changes
 nothing. Tip: if a key is ever leaked, generate a new one at Cerebras
 and replace the line in `cerebras.key`.
 
+**Personal builds with the key embedded (optional):** `build.rs` embeds
+the key from `cerebras.key` into the binary at build time as a fallback,
+so your own copy of the exe works anywhere without carrying the key
+file. Priority is: `CEREBRAS_API_KEY` env var → runtime `cerebras.key`
+file → embedded key. An exe with an embedded key contains the key in
+plain sight (anyone can extract it from the binary) — keep that exe
+private, never upload or share it. For a public, key-free build (e.g. a
+GitHub release asset), build with an empty override first:
+`$env:GRAMMAR_EMBED_KEY=""; cargo build --release`.
+
 ## Custom prompt (your own instruction)
 
 The menu lists multiple options — however many variants genuinely
