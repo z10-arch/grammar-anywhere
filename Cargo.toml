@@ -1,0 +1,15 @@
+[package]
+name = "grammar-anywhere"
+version = "1.0.0"
+edition = "2021"
+description = "System-wide autocorrect / grammar fixer for Windows (Rust)"
+
+[dependencies]
+rdev = "0.5.3"
+arboard = "3.4"
+ureq = "2"
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_System_Diagnostics_ToolHelp"] }
+
+[profile.release]
+opt-level = 3
