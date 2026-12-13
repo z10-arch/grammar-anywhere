@@ -9,12 +9,9 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 use typer::SUPPRESS;
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::Console::GetConsoleWindow;
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    TH32CS_SNAPPROCESS,
-};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_CHAR};
+use windows_sys::Win32::System::Console::{GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, SetForegroundWindow, ShowWindow, SW_HIDE, SW_RESTORE,
 };
@@ -72,64 +69,19 @@ fn foreground_window() -> usize {
     unsafe { GetForegroundWindow() as usize }
 }
 
-/// True when our parent process is explorer.exe, i.e. we were launched by
-/// double-clicking (so the console window is ours alone and safe to hide).
-fn launched_from_explorer() -> bool {
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return false;
-        }
-        let my_pid = std::process::id();
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut parent_pid: u32 = 0;
-        if Process32FirstW(snapshot, &mut entry) != 0 {
-            loop {
-                if entry.th32ProcessID == my_pid {
-                    parent_pid = entry.th32ParentProcessID;
-                    break;
-                }
-                if Process32NextW(snapshot, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        let mut is_explorer = false;
-        if parent_pid != 0 {
-            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            if Process32FirstW(snapshot, &mut entry) != 0 {
-                loop {
-                    if entry.th32ProcessID == parent_pid {
-                        let end = entry
-                            .szExeFile
-                            .iter()
-                            .position(|&c| c == 0)
-                            .unwrap_or(entry.szExeFile.len());
-                        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-                        is_explorer = name.eq_ignore_ascii_case("explorer.exe");
-                        break;
-                    }
-                    if Process32NextW(snapshot, &mut entry) == 0 {
-                        break;
-                    }
-                }
-            }
-        }
-        CloseHandle(snapshot);
-        is_explorer
-    }
-}
-
-/// When double-clicked, the app lives only in the system tray: hide the
-/// console. When run from a terminal, leave the console visible for logs.
+/// Tray app: hide our console window on startup so only the tray icon
+/// shows (use "Show Console" in the tray menu to bring logs back).
+/// Skipped when stdout is redirected to a file/pipe — then there is no
+/// console of ours to hide (logs go to the file instead).
 fn hide_own_console_if_detached() {
-    if launched_from_explorer() {
-        unsafe {
-            let console = GetConsoleWindow();
-            if !console.is_null() {
-                ShowWindow(console, SW_HIDE);
-            }
+    unsafe {
+        let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
+        if stdout.is_null() || GetFileType(stdout) != FILE_TYPE_CHAR {
+            return;
+        }
+        let console = GetConsoleWindow();
+        if !console.is_null() {
+            ShowWindow(console, SW_HIDE);
         }
     }
 }
@@ -326,6 +278,9 @@ fn print_help() {
 }
 
 fn run_daemon() {
+    // Auto-hide the console immediately: tray-only from the start.
+    // (Banner/logs still go into the console buffer for "Show Console".)
+    hide_own_console_if_detached();
     println!("============================================================");
     println!("  Grammar Anywhere — AI grammar correction (AI only)");
     println!("  Select text anywhere, press Ctrl+Shift+F, then pick");
@@ -389,10 +344,6 @@ fn run_daemon() {
             }
         }
     });
-
-    // Double-clicked from Explorer -> tray-only (hide the console).
-    // Run from a terminal -> keep the console for logs.
-    hide_own_console_if_detached();
 
     let mut st = State::new();
     while let Ok(ev) = rx.recv() {

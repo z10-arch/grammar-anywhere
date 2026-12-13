@@ -10,10 +10,10 @@ shown in the console.
 ## Run it
 
 Double-click **`GrammarAnywhere.exe`** in the `Default Project` folder
-(or `Run GrammarAnywhere.bat`). It goes straight to the **system tray**
-(no console window) and shows a one-time balloon: *"Grammar Anywhere is
-running in the system tray"*. If you instead run it from a terminal, the
-console stays visible so you can watch the logs.
+(or `Run GrammarAnywhere.bat`). The console auto-hides immediately and
+the app lives only in the **system tray**, showing a one-time balloon:
+*"Grammar Anywhere is running in the system tray"*. (The CLI modes
+`--fix-ai` and `--popup-test` still print to the terminal normally.)
 
 ## System tray
 
